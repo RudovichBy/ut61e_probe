@@ -1,0 +1,23 @@
+name: ut61e_probe
+description: Диагностическая обёртка для проверки подключения и протокола UNI-T UT61E+ (шаг перед этапом 1 основного порта).
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  ffi: ^2.1.0
+  file_selector: ^1.0.3
+  ut61e_core:
+    path: packages/ut61e_core
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,14 @@
+name: ut61e_core
+description: Ядро протокола и транспорта UNI-T UT61E+ (порт ut61e_driver.py 1:1). Чистый Dart, без Flutter.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  ffi: ^2.1.0
+
+dev_dependencies:
+  test: ^1.25.0
+  lints: ^4.0.0

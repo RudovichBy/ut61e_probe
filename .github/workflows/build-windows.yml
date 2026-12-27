@@ -1,0 +1,50 @@
+name: build-windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Windows runner
+        run: flutter create --platforms=windows --project-name ut61e_probe .
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Core protocol tests
+        working-directory: packages/ut61e_core
+        run: dart test
+
+      - name: App logic tests
+        run: flutter test
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      - name: Bundle hidapi.dll and zip
+        shell: pwsh
+        run: |
+          $release = 'build\windows\x64\runner\Release'
+          if (-not (Test-Path $release)) { $release = 'build\windows\runner\Release' }
+          Copy-Item 'third_party\hidapi\x64\hidapi.dll' $release -Force
+          New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
+          Compress-Archive -Path "$release\*" -DestinationPath 'dist\ut61e_probe_win64.zip'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ut61e_probe_win64
+          path: dist/ut61e_probe_win64.zip

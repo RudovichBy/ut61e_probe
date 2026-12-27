@@ -1,0 +1,8 @@
+.dart_tool/
+build/
+dist/
+windows/flutter/ephemeral/
+pubspec.lock
+*.iml
+.idea/
+probe_log_*.jsonl
