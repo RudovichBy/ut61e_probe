@@ -1,4 +1,4 @@
-# Сборка probe-приложения под Windows x64.
+﻿# Сборка probe-приложения под Windows x64.
 # Запуск: pwsh -File tool/build_windows.ps1  (из корня проекта)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)

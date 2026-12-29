@@ -13,6 +13,7 @@ import '../protocol/ut61e_protocol.dart';
 import '../transport/adapters.dart';
 import '../transport/hid_ffi.dart';
 import 'device_messages.dart';
+import 'link_watchdog.dart';
 
 Future<void> deviceIsolateMain(IsolateInit init) async {
   final main = init.mainSend;
@@ -89,6 +90,12 @@ Future<void> deviceIsolateMain(IsolateInit init) async {
   final errorDelay =
       adapter is WchAdapter ? wchLoopErrorDelayMs : cp2110LoopErrorDelayMs;
   var lastStats = DateTime.now();
+  // Обрыв без ошибок HID: тишина в эфире или исчезновение устройства
+  // из системы (промт §4.10, probe v0.3.0).
+  final watchdog = LinkWatchdog(
+    stallTimeout: const Duration(milliseconds: linkStallTimeoutMs),
+    presencePeriod: const Duration(milliseconds: presenceCheckPeriodMs),
+  );
 
   while (running) {
     try {
@@ -106,6 +113,15 @@ Future<void> deviceIsolateMain(IsolateInit init) async {
       if (adapter.fatal) break; // ошибка записи — устройство исчезло
       final payload = await adapter.readResponse();
       if (adapter.fatal) break; // обрыв связи (ошибка чтения HID, §4.10)
+      final linkIssue = watchdog.check(
+        now: DateTime.now(),
+        lastReportAt: adapter.lastReportAt,
+        isPresent: adapter.isPresent,
+      );
+      if (linkIssue != null) {
+        adapter.markFatal(linkIssue);
+        break;
+      }
       if (payload != null && running) {
         try {
           final m = Measurement.parse(
@@ -164,7 +180,9 @@ Future<void> deviceIsolateMain(IsolateInit init) async {
 
   main.send(DeviceEvent(
     DeviceEventType.disconnected,
-    reason: adapter.fatal ? 'обрыв связи (ошибка чтения HID)' : 'остановлено',
+    reason: adapter.fatal
+        ? (adapter.fatalReason.isEmpty ? 'обрыв связи' : adapter.fatalReason)
+        : 'остановлено',
   ));
   inbox.close();
 }

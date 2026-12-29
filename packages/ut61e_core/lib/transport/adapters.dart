@@ -26,7 +26,39 @@ abstract class Ut61eAdapter {
   /// как self.running = False в _cp_read).
   bool fatal = false;
 
+  /// Причина фатального обрыва — уходит в событие disconnected.
+  String fatalReason = '';
+
   int hidReads = 0;
+
+  /// Момент последнего принятого HID-отчёта (любого, включая мусор).
+  /// Для watchdog обрыва: при выдёргивании кабеля со стороны прибора
+  /// ошибок HID нет — отчёты просто перестают приходить (промт §4.10).
+  DateTime lastReportAt = DateTime.now();
+
+  /// Путь открытого устройства — для проверки присутствия в системе.
+  String? openedPath;
+
+  int get vid;
+  int get pid;
+
+  void markFatal(String reason) {
+    fatal = true;
+    fatalReason = reason;
+  }
+
+  /// Устройство всё ещё видно в системе (hid_enumerate).
+  /// Ловит выдернутый USB, даже если hidapi возвращает 0 вместо ошибки.
+  bool isPresent() {
+    final p = openedPath;
+    if (p == null) return false;
+    try {
+      return api.enumerate(vid, pid).any((d) => d.path == p);
+    } catch (_) {
+      // Сбой самого enumerate — не доказательство исчезновения устройства.
+      return true;
+    }
+  }
 
   String get protocolName;
 
@@ -66,6 +98,7 @@ abstract class Ut61eAdapter {
 
   void feedReport(Uint8List report) {
     hidReads++;
+    lastReportAt = DateTime.now();
     onRawReport?.call(report);
     parser.feed(report);
   }
@@ -74,6 +107,11 @@ abstract class Ut61eAdapter {
 /// WCH CH9329 — китайский кабель (подтверждён: HID\VID_1A86&PID_E429).
 class WchAdapter extends Ut61eAdapter {
   WchAdapter(super.api);
+
+  @override
+  int get vid => wchVid;
+  @override
+  int get pid => wchPid;
 
   @override
   String get protocolName => 'WCH HID';
@@ -86,6 +124,8 @@ class WchAdapter extends Ut61eAdapter {
       final d = api.openPath(devices.first.path);
       if (d == null) return false;
       dev = d;
+      openedPath = devices.first.path;
+      lastReportAt = DateTime.now();
       d.setNonBlocking(true);
       // Как в коде: те же три feature report, что у CP2110, в try/ignore.
       // На WCH они не требуются, ошибка игнорируется (решение Q6).
@@ -115,7 +155,7 @@ class WchAdapter extends Ut61eAdapter {
       // Обрыв связи: ошибка HID при записи — устройство исчезло.
       // Промт §4.10: в оригинале был баг «статус оставался Подключено»,
       // порт обязан остановить цикл и сообщить об отключении.
-      fatal = true;
+      markFatal('обрыв связи (ошибка HID при записи)');
     } catch (_) {
       // Прочие ошибки — как в коде: except: pass.
     }
@@ -135,7 +175,7 @@ class WchAdapter extends Ut61eAdapter {
       } on HidException {
         // Обрыв кабеля: ошибка чтения HID -> цикл обязан остановиться
         // (промт §4.10, исправление бага оригинала).
-        fatal = true;
+        markFatal('обрыв связи (ошибка HID при чтении)');
         return null;
       } catch (_) {
         return null; // как _wch_read: except -> return None
@@ -157,6 +197,11 @@ class Cp2110Adapter extends Ut61eAdapter {
   Cp2110Adapter(super.api);
 
   @override
+  int get vid => cp2110Vid;
+  @override
+  int get pid => cp2110Pid;
+
+  @override
   String get protocolName => 'CP2110';
 
   @override
@@ -170,6 +215,8 @@ class Cp2110Adapter extends Ut61eAdapter {
           d = api.openPath(info.path);
           if (d == null) continue;
           dev = d;
+          openedPath = info.path;
+          lastReportAt = DateTime.now();
           // Три feature report обязательны, порядок важен (промт §4.2).
           d.sendFeatureReport(cp2110UartEnable);
           d.sendFeatureReport(cp2110UartConfig);
@@ -202,7 +249,7 @@ class Cp2110Adapter extends Ut61eAdapter {
     try {
       d.write([cmd.length, ...cmd]);
     } on HidException {
-      fatal = true; // обрыв связи (промт §4.10)
+      markFatal('обрыв связи (ошибка HID при записи)'); // промт §4.10
     } catch (_) {}
   }
 
@@ -219,7 +266,7 @@ class Cp2110Adapter extends Ut61eAdapter {
         data = d.readTimeout(cp2110ReadChunkTimeoutMs);
       } on HidException {
         // Как _cp_read: HIDException -> running = False, цикл остановится.
-        fatal = true;
+        markFatal('обрыв связи (ошибка HID при чтении)');
         return null;
       } catch (_) {
         return null;

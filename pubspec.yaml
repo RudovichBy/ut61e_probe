@@ -1,6 +1,6 @@
 name: ut61e_probe
 description: Диагностическая обёртка для проверки подключения и протокола UNI-T UT61E+ (шаг перед этапом 1 основного порта).
-version: 0.1.0
+version: 0.3.0
 publish_to: none
 
 environment:

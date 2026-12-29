@@ -51,6 +51,19 @@ const int getNameMaxReads = 2;
 // Таймаут поглощения ответа на команду: _process_commands -> _read_response().
 const int commandResponseTimeoutMs = 2000;
 
+// --- Watchdog обрыва связи (probe v0.3.0, промт §4.10) ---
+// Полевой результат 2026-12-27: выдёргивание кабеля со стороны прибора
+// НЕ даёт ошибок HID — USB-HID мост остаётся в системе, hid_read возвращает
+// «нет данных» (0), а не ошибку (-1). Одного fatal по HidException мало.
+// 4000 мс = два полных цикла readResponseTimeoutMs без единого HID-отчёта;
+// нормальная каденция ~400 мс, HOLD/OL отчёты не прерывают — ложных
+// срабатываний нет. Собственное решение probe (в оригинале баг §4.10).
+const int linkStallTimeoutMs = 4000;
+// Период проверки присутствия устройства через hid_enumerate: ловит
+// исчезновение USB-устройства, даже если hidapi продолжает возвращать 0
+// вместо ошибки. 1000 мс — как период публикации статистики.
+const int presenceCheckPeriodMs = 1000;
+
 // --- Буферизованный парсер (ut61e_driver.py _install_buffered_parser) ---
 // Защита от разрастания: len(buf) > 4096 -> оставить хвост 2048.
 const int parserBufTrimThreshold = 4096;

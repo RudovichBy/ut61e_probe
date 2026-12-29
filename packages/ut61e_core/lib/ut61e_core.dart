@@ -9,5 +9,6 @@ export 'protocol/packet_parser.dart';
 export 'transport/hid_ffi.dart';
 export 'transport/adapters.dart';
 export 'device/device_messages.dart';
+export 'device/link_watchdog.dart';
 export 'device/device_isolate.dart';
 export 'device/device_service.dart';

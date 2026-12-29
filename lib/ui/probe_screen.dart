@@ -20,9 +20,15 @@ class ProbeScreen extends StatefulWidget {
   State<ProbeScreen> createState() => _ProbeScreenState();
 }
 
-class _ProbeScreenState extends State<ProbeScreen> {
+class _ProbeScreenState extends State<ProbeScreen>
+    with SingleTickerProviderStateMixin {
   final _service = DeviceService();
   final _logger = ProbeLogger();
+
+  // Диагностика вынесена в отдельную вкладку (решение пользователя
+  // 2026-12-28): основная вкладка — значение, график, журнал.
+  late final TabController _tabs = TabController(length: 2, vsync: this);
+  bool _bottomOpen = true;
 
   _Conn _conn = _Conn.disconnected;
   String _adapterName = '';
@@ -69,6 +75,7 @@ class _ProbeScreenState extends State<ProbeScreen> {
   @override
   void dispose() {
     _batch?.cancel();
+    _tabs.dispose();
     for (final s in _subs) {
       s.cancel();
     }
@@ -130,6 +137,8 @@ class _ProbeScreenState extends State<ProbeScreen> {
           _conn = _Conn.disconnected;
           _lastAt = null;
           _intervals.clear();
+          // Причина обрыва видна в шапке (watchdog/ошибка HID/стоп).
+          _failReason = e.reason;
         });
         _failActive('устройство отключено');
         _logger.event('disconnected', {'reason': e.reason});
@@ -390,45 +399,27 @@ class _ProbeScreenState extends State<ProbeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _header(),
+            const SizedBox(height: 8),
+            TabBar(
+              controller: _tabs,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              labelColor: Lab.accent,
+              unselectedLabelColor: Lab.muted,
+              indicatorColor: Lab.accent,
+              dividerColor: Lab.border,
+              tabs: const [
+                Tab(text: 'Прибор'),
+                Tab(text: 'Диагностика'),
+              ],
+            ),
             const SizedBox(height: 12),
             Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: TabBarView(
+                controller: _tabs,
                 children: [
-                  Expanded(
-                    flex: 3,
-                    child: Column(
-                      children: [
-                        _kpiRow(detected),
-                        const SizedBox(height: 12),
-                        Expanded(
-                          child: LabCard(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const LabCaption('ПРИЁМ · baseValue · разрывы на OL'),
-                                const SizedBox(height: 8),
-                                Expanded(child: StripChart(values: _points)),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(height: 170, child: _logCard()),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 2,
-                    child: Column(
-                      children: [
-                        Expanded(child: _checklistCard(detected)),
-                        const SizedBox(height: 12),
-                        Expanded(child: _commandsCard()),
-                      ],
-                    ),
-                  ),
+                  _instrumentTab(),
+                  _diagnosticsTab(detected),
                 ],
               ),
             ),
@@ -439,6 +430,132 @@ class _ProbeScreenState extends State<ProbeScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Основная вкладка: крупное значение, график, сворачиваемый низ.
+  Widget _instrumentTab() {
+    return Column(
+      children: [
+        _valueCard(),
+        const SizedBox(height: 12),
+        Expanded(
+          child: LabCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const LabCaption('ПРИЁМ · baseValue · разрывы на OL'),
+                const SizedBox(height: 8),
+                Expanded(child: StripChart(values: _points)),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _bottomArea(),
+      ],
+    );
+  }
+
+  /// Вкладка диагностики: чек-лист режимов, проверка команд, экспорт лога.
+  Widget _diagnosticsTab(int detected) {
+    return Column(
+      children: [
+        Row(
+          children: [
+            const LabCaption('ПРОВЕРКА УСТРОЙСТВА'),
+            const Spacer(),
+            const Text('Сырые HID',
+                style: TextStyle(fontSize: 12, color: Lab.muted)),
+            Switch(
+              value: _rawOn,
+              onChanged: _conn == _Conn.connected ? _toggleRaw : null,
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: _exportLog,
+              icon: const Icon(Icons.download, size: 16),
+              label: const Text('Экспорт лога'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _checklistCard(detected)),
+              const SizedBox(width: 12),
+              Expanded(child: _commandsCard()),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Журнал + метрики внизу; область сворачивается, освобождая график.
+  Widget _bottomArea() {
+    final detected = _modes.where((m) => m.detected).length;
+    return LabCard(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const LabCaption('ЖУРНАЛ И МЕТРИКИ'),
+              const Spacer(),
+              IconButton(
+                tooltip: _bottomOpen ? 'Свернуть' : 'Развернуть',
+                onPressed: () => setState(() => _bottomOpen = !_bottomOpen),
+                icon: Icon(
+                  _bottomOpen ? Icons.expand_more : Icons.expand_less,
+                  size: 18,
+                  color: Lab.muted,
+                ),
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+          if (_bottomOpen) ...[
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 170,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 3, child: _logCard()),
+                  const SizedBox(width: 12),
+                  Expanded(child: _metricCard('СКОРОСТЬ', [
+                    ('Приём', '$_hz Hz'),
+                    ('Интервал avg',
+                        _avgMs <= 0 ? '—' : '${_avgMs.toStringAsFixed(0)} мс'),
+                    ('min / max', _intervals.isEmpty
+                        ? '—'
+                        : '${_intervals.reduce(math.min)} / ${_intervals.reduce(math.max)} мс'),
+                    ('UI-батч', '$uiBatchPeriodMs мс'),
+                  ])),
+                  const SizedBox(width: 12),
+                  Expanded(child: _metricCard('СЧЁТЧИКИ', [
+                    ('Пакетов OK', '${_stats?.packetsOk ?? 0}'),
+                    ('Ошибок суммы', '${_stats?.checksumErrors ?? 0}'),
+                    ('Ресинхронизаций', '${_stats?.resyncDiscards ?? 0}'),
+                    ('HID-чтений', '${_stats?.hidReads ?? 0}'),
+                  ])),
+                  const SizedBox(width: 12),
+                  Expanded(child: _metricCard('СЕССИЯ', [
+                    ('Измерений', '$_total'),
+                    ('Время', _elapsed),
+                    ('Смен режима', '$_modeChanges'),
+                    ('Режимов найдено', '$detected / ${_modes.length}'),
+                  ])),
+                ],
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -456,7 +573,7 @@ class _ProbeScreenState extends State<ProbeScreen> {
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Lab.text),
         ),
         const SizedBox(width: 6),
-        const Text('диагностика v0.2.0', style: TextStyle(color: Lab.muted, fontSize: 12)),
+        const Text('диагностика v0.3.0', style: TextStyle(color: Lab.muted, fontSize: 12)),
         const SizedBox(width: 14),
         LabStatusChip(label: label, color: color),
         if (_conn == _Conn.disconnected && _failReason.isNotEmpty) ...[
@@ -474,9 +591,6 @@ class _ProbeScreenState extends State<ProbeScreen> {
           LabStatusChip(label: _deviceName!, color: Lab.accent),
         ],
         const Spacer(),
-        const Text('Сырые HID', style: TextStyle(fontSize: 12, color: Lab.muted)),
-        Switch(value: _rawOn, onChanged: _conn == _Conn.connected ? _toggleRaw : null),
-        const SizedBox(width: 8),
         if (_conn == _Conn.connected)
           OutlinedButton.icon(
             onPressed: _disconnect,
@@ -489,17 +603,13 @@ class _ProbeScreenState extends State<ProbeScreen> {
             icon: const Icon(Icons.usb, size: 16),
             label: const Text('Подключить'),
           ),
-        const SizedBox(width: 8),
-        OutlinedButton.icon(
-          onPressed: _exportLog,
-          icon: const Icon(Icons.download, size: 16),
-          label: const Text('Экспорт лога'),
-        ),
       ],
     );
   }
 
-  Widget _kpiRow(int detected) {
+  /// Крупное текущее значение на всю ширину (решение пользователя
+  /// 2026-12-28: сделать больше для наглядности).
+  Widget _valueCard() {
     final m = _latest;
     final valueColor = m == null
         ? Lab.muted
@@ -518,97 +628,86 @@ class _ProbeScreenState extends State<ProbeScreen> {
     ];
     final progress = m?.progress ?? 0;
     final barMax = math.max(60, progress);
-    return Row(
-      children: [
-        Expanded(
-          flex: 2,
-          child: LabCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const LabCaption('ТЕКУЩЕЕ ЗНАЧЕНИЕ'),
-                const SizedBox(height: 4),
-                Text(
-                  m == null ? '—' : (m.isOverload ? 'OL' : m.display),
-                  style: TextStyle(
-                    fontFamily: Lab.mono,
-                    fontSize: 34,
-                    fontWeight: FontWeight.w700,
-                    color: valueColor,
-                  ),
+    return LabCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const LabCaption('ТЕКУЩЕЕ ЗНАЧЕНИЕ'),
+                    const SizedBox(height: 4),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        m == null ? '—' : (m.isOverload ? 'OL' : m.display),
+                        style: TextStyle(
+                          fontFamily: Lab.mono,
+                          fontSize: 72,
+                          height: 1.05,
+                          fontWeight: FontWeight.w700,
+                          color: valueColor,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      m == null
+                          ? 'нет данных'
+                          : '${m.mode} · ${m.displayUnit} · R${m.rangeChar} · '
+                              '${m.isAutoRange ? 'AUTO' : 'MANUAL'}'
+                              '${m.acDc != null ? ' · ${m.acDc}' : ''}',
+                      style: const TextStyle(color: Lab.muted, fontSize: 13),
+                    ),
+                  ],
                 ),
-                Text(
-                  m == null
-                      ? 'нет данных'
-                      : '${m.mode} · ${m.displayUnit} · R${m.rangeChar} · '
-                          '${m.isAutoRange ? 'AUTO' : 'MANUAL'}'
-                          '${m.acDc != null ? ' · ${m.acDc}' : ''}',
-                  style: const TextStyle(color: Lab.muted, fontSize: 12),
-                ),
-                const SizedBox(height: 6),
-                if (flags.isNotEmpty)
-                  Wrap(
+              ),
+              if (flags.isNotEmpty)
+                Flexible(
+                  child: Wrap(
                     spacing: 4,
                     runSpacing: 4,
+                    alignment: WrapAlignment.end,
                     children: [
                       for (final f in flags)
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
                             color: Lab.amber.withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(f,
-                              style: const TextStyle(color: Lab.amber, fontSize: 10, fontWeight: FontWeight.w700)),
+                              style: const TextStyle(color: Lab.amber, fontSize: 12, fontWeight: FontWeight.w700)),
                         ),
                     ],
                   ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    const Text('Шкала: ', style: TextStyle(color: Lab.muted, fontSize: 11)),
-                    Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: LinearProgressIndicator(
-                          value: progress / barMax,
-                          minHeight: 6,
-                          backgroundColor: Lab.accentSoft,
-                          color: Lab.accent,
-                        ),
-                      ),
-                    ),
-                    Text(' $progress', style: const TextStyle(fontFamily: Lab.mono, fontSize: 11)),
-                  ],
                 ),
-              ],
-            ),
+            ],
           ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(child: _metricCard('СКОРОСТЬ', [
-          ('Приём', '$_hz Hz'),
-          ('Интервал avg', _avgMs <= 0 ? '—' : '${_avgMs.toStringAsFixed(0)} мс'),
-          ('min / max', _intervals.isEmpty
-              ? '—'
-              : '${_intervals.reduce(math.min)} / ${_intervals.reduce(math.max)} мс'),
-          ('UI-батч', '$uiBatchPeriodMs мс'),
-        ])),
-        const SizedBox(width: 12),
-        Expanded(child: _metricCard('СЧЁТЧИКИ', [
-          ('Пакетов OK', '${_stats?.packetsOk ?? 0}'),
-          ('Ошибок суммы', '${_stats?.checksumErrors ?? 0}'),
-          ('Ресинхронизаций', '${_stats?.resyncDiscards ?? 0}'),
-          ('HID-чтений', '${_stats?.hidReads ?? 0}'),
-        ])),
-        const SizedBox(width: 12),
-        Expanded(child: _metricCard('СЕССИЯ', [
-          ('Измерений', '$_total'),
-          ('Время', _elapsed),
-          ('Смен режима', '$_modeChanges'),
-          ('Режимов найдено', '$detected / ${_modes.length}'),
-        ])),
-      ],
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Text('Шкала: ', style: TextStyle(color: Lab.muted, fontSize: 11)),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(
+                    value: progress / barMax,
+                    minHeight: 6,
+                    backgroundColor: Lab.accentSoft,
+                    color: Lab.accent,
+                  ),
+                ),
+              ),
+              Text(' $progress', style: const TextStyle(fontFamily: Lab.mono, fontSize: 11)),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

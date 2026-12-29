@@ -1,4 +1,4 @@
-# Запуск probe в отладочном режиме (dll ищется в third_party автоматически).
+﻿# Запуск probe в отладочном режиме (dll ищется в third_party автоматически).
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
