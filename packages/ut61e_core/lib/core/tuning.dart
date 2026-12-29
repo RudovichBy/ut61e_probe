@@ -42,6 +42,10 @@ const int cp2110LoopErrorDelayMs = 100;
 const int readResponseTimeoutMs = 2000;
 // CP2110: dev.read(64, timeout_ms=200) в _cp_read.
 const int cp2110ReadChunkTimeoutMs = 200;
+// Android: блокирующее чтение interrupt IN кусками по 200 мс вместо
+// неблокирующего poll+sleep (транспортная деталь; каденция цикла та же).
+// probe v0.4.0, собственное решение.
+const int androidReadChunkTimeoutMs = 200;
 // WCH: time.sleep(0.01) при пустом неблокирующем чтении.
 const int wchIdleSleepMs = 10;
 // CP2110: time.sleep(0.005) при пустом чтении.

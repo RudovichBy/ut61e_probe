@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
 import 'package:ut61e_core/ut61e_core.dart';
 
-/// Журнал проверки: JSONL рядом с exe (fallback — системный temp).
+/// Журнал проверки: JSONL рядом с exe (Windows) или в каталоге документов
+/// приложения (Android, probe v0.4.0). Fallback — системный temp.
 /// Весь файловый I/O — в главном изоляте (промт §3, грабля §12.5).
 class ProbeLogger {
   File? _file;
@@ -14,7 +16,7 @@ class ProbeLogger {
 
   String? get path => _file?.path;
 
-  void start() {
+  Future<void> start() async {
     if (_file != null) return;
     final ts = DateTime.now();
     final name = 'probe_log_'
@@ -22,7 +24,13 @@ class ProbeLogger {
         '${_p(ts.hour)}${_p(ts.minute)}${_p(ts.second)}.jsonl';
     File f;
     try {
-      final dir = File(Platform.resolvedExecutable).parent;
+      final Directory dir;
+      if (Platform.isAndroid) {
+        // Рядом с exe на Android писать нельзя — каталог документов приложения.
+        dir = await getApplicationDocumentsDirectory();
+      } else {
+        dir = File(Platform.resolvedExecutable).parent;
+      }
       f = File('${dir.path}${Platform.pathSeparator}$name');
       f.createSync();
     } catch (_) {

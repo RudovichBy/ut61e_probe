@@ -1,6 +1,10 @@
 /// Адаптеры WCH CH9329 и CP2110 — перенос ut61e_driver.py 1:1
 /// (включая исправления v3.12.0-alpha.8: единый буферизованный парсер).
 /// Решение Q6: сохраняем поведение кода, а не упрощённый вариант промта.
+///
+/// probe v0.4.0: базовый класс стал транспортно-независимым — Windows
+/// (hidapi FFI) и Android (USB Host API через Kotlin-канал) реализуют
+/// один интерфейс, цикл опроса общий (device_loop.dart).
 library;
 
 import 'dart:async';
@@ -15,11 +19,8 @@ import 'hid_ffi.dart';
 typedef RawReportSink = void Function(Uint8List report);
 
 abstract class Ut61eAdapter {
-  Ut61eAdapter(this.api);
-  final HidApi api;
   final PacketParser parser = PacketParser();
 
-  HidDevice? dev;
   RawReportSink? onRawReport;
 
   /// Фатальная ошибка чтения (HIDException у CP2110 останавливает цикл,
@@ -36,29 +37,32 @@ abstract class Ut61eAdapter {
   /// ошибок HID нет — отчёты просто перестают приходить (промт §4.10).
   DateTime lastReportAt = DateTime.now();
 
-  /// Путь открытого устройства — для проверки присутствия в системе.
+  /// Идентификатор открытого устройства — для проверки присутствия.
   String? openedPath;
 
   int get vid;
   int get pid;
+
+  /// Открыто ли устройство (для getName до цикла опроса).
+  bool get isOpen;
+
+  /// Пауза цикла опроса: WCH 300 мс, CP2110 без паузы (код 1:1).
+  int get pollDelayMs;
+
+  /// Пауза при ошибке цикла (код 1:1).
+  int get errorDelayMs;
 
   void markFatal(String reason) {
     fatal = true;
     fatalReason = reason;
   }
 
-  /// Устройство всё ещё видно в системе (hid_enumerate).
-  /// Ловит выдернутый USB, даже если hidapi возвращает 0 вместо ошибки.
-  bool isPresent() {
-    final p = openedPath;
-    if (p == null) return false;
-    try {
-      return api.enumerate(vid, pid).any((d) => d.path == p);
-    } catch (_) {
-      // Сбой самого enumerate — не доказательство исчезновения устройства.
-      return true;
-    }
-  }
+  /// Устройство всё ещё видно в системе.
+  /// Ловит выдернутый USB, даже если чтение возвращает 0 вместо ошибки.
+  bool isPresent();
+
+  /// Полный список HID-устройств для диалога ошибки (промт §4.1).
+  List<HidDeviceInfo> enumerateAll();
 
   String get protocolName;
 
@@ -72,7 +76,7 @@ abstract class Ut61eAdapter {
   /// Как BaseDriver.get_name: до 2 чтений, берём последний непустой
   /// печатаемый ASCII-текст.
   Future<String?> getName() async {
-    if (dev == null) return null;
+    if (!isOpen) return null;
     try {
       await writeCommand(ut61eGetNameCommand);
       String? name;
@@ -90,11 +94,7 @@ abstract class Ut61eAdapter {
     }
   }
 
-  Future<void> close() async {
-    parser.reset();
-    dev?.close();
-    dev = null;
-  }
+  Future<void> close();
 
   void feedReport(Uint8List report) {
     hidReads++;
@@ -106,15 +106,38 @@ abstract class Ut61eAdapter {
 
 /// WCH CH9329 — китайский кабель (подтверждён: HID\VID_1A86&PID_E429).
 class WchAdapter extends Ut61eAdapter {
-  WchAdapter(super.api);
+  WchAdapter(this.api);
+  final HidApi api;
+  HidDevice? dev;
 
   @override
   int get vid => wchVid;
   @override
   int get pid => wchPid;
+  @override
+  bool get isOpen => dev != null;
+  @override
+  int get pollDelayMs => wchPollDelayMs;
+  @override
+  int get errorDelayMs => wchLoopErrorDelayMs;
 
   @override
   String get protocolName => 'WCH HID';
+
+  @override
+  bool isPresent() {
+    final p = openedPath;
+    if (p == null) return false;
+    try {
+      return api.enumerate(vid, pid).any((d) => d.path == p);
+    } catch (_) {
+      // Сбой самого enumerate — не доказательство исчезновения устройства.
+      return true;
+    }
+  }
+
+  @override
+  List<HidDeviceInfo> enumerateAll() => api.enumerate(0, 0);
 
   @override
   Future<bool> connect() async {
@@ -190,19 +213,49 @@ class WchAdapter extends Ut61eAdapter {
     }
     return null;
   }
+
+  @override
+  Future<void> close() async {
+    parser.reset();
+    dev?.close();
+    dev = null;
+    api.exit();
+  }
 }
 
 /// Silicon Labs CP2110 — оригинальный кабель UNI-T.
 class Cp2110Adapter extends Ut61eAdapter {
-  Cp2110Adapter(super.api);
+  Cp2110Adapter(this.api);
+  final HidApi api;
+  HidDevice? dev;
 
   @override
   int get vid => cp2110Vid;
   @override
   int get pid => cp2110Pid;
+  @override
+  bool get isOpen => dev != null;
+  @override
+  int get pollDelayMs => cp2110PollDelayMs;
+  @override
+  int get errorDelayMs => cp2110LoopErrorDelayMs;
 
   @override
   String get protocolName => 'CP2110';
+
+  @override
+  bool isPresent() {
+    final p = openedPath;
+    if (p == null) return false;
+    try {
+      return api.enumerate(vid, pid).any((d) => d.path == p);
+    } catch (_) {
+      return true;
+    }
+  }
+
+  @override
+  List<HidDeviceInfo> enumerateAll() => api.enumerate(0, 0);
 
   @override
   Future<bool> connect() async {
@@ -280,6 +333,14 @@ class Cp2110Adapter extends Ut61eAdapter {
       }
     }
     return null;
+  }
+
+  @override
+  Future<void> close() async {
+    parser.reset();
+    dev?.close();
+    dev = null;
+    api.exit();
   }
 }
 

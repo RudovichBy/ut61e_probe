@@ -48,3 +48,36 @@ jobs:
         with:
           name: ut61e_probe_win64
           path: dist/ut61e_probe_win64.zip
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Core protocol tests
+        working-directory: packages/ut61e_core
+        run: dart test
+
+      - name: App logic tests
+        run: flutter test
+
+      - name: Build Android release APK (sideload)
+        run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ut61e_probe_android_apk
+          path: build/app/outputs/flutter-apk/app-release.apk

@@ -7,10 +7,11 @@ import 'dart:isolate';
 
 import '../protocol/measurement.dart';
 import '../protocol/ut61e_protocol.dart';
+import 'device_controller.dart';
 import 'device_isolate.dart';
 import 'device_messages.dart';
 
-class DeviceService {
+class DeviceService implements DeviceController {
   Isolate? _isolate;
   ReceivePort? _fromIsolate;
   SendPort? _toIsolate;
@@ -20,14 +21,19 @@ class DeviceService {
   final _events = StreamController<DeviceEvent>.broadcast();
   final _stats = StreamController<ParserStats>.broadcast();
 
+  @override
   Stream<Measurement> get measurements => _measurements.stream;
+  @override
   Stream<DeviceEvent> get events => _events.stream;
+  @override
   Stream<ParserStats> get stats => _stats.stream;
 
+  @override
   bool get isRunning => _isolate != null;
 
   /// Запуск изолята и подключение. Результат придёт событием
   /// connected / connectFailed в [events].
+  @override
   Future<void> connect({String adapterKind = 'auto', String? dllPath}) async {
     if (_isolate != null) return;
     final from = ReceivePort();
@@ -74,16 +80,20 @@ class DeviceService {
     }
   }
 
+  @override
   void sendCommandCode(int code) => _toIsolate?.send(DeviceCommand.command(code));
 
+  @override
   void sendCommandName(String name) {
     final code = ut61eCommandCodes[name];
     if (code != null) sendCommandCode(code);
   }
 
+  @override
   void setRawLogging(bool on) => _toIsolate?.send(DeviceCommand.raw(on));
 
   /// Остановка: изолят сам вернёт auto при активной фиксации и закроет HID.
+  @override
   Future<void> disconnect({Duration timeout = const Duration(seconds: 5)}) async {
     final to = _toIsolate;
     if (to == null) {
@@ -111,6 +121,7 @@ class DeviceService {
     _toIsolate = null;
   }
 
+  @override
   Future<void> dispose() async {
     if (_isolate != null) await disconnect();
     await _measurements.close();

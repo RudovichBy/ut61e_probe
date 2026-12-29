@@ -1,5 +1,43 @@
 # Changelog — UT61E+ Probe
 
+## [0.4.0] - 2026-12-29
+
+### ✨ Добавлено
+- **Android 11+ через USB-OTG** (только probe, sideload APK — решения
+  пользователя 2026-12-29):
+  - Kotlin-плагин `UsbHostPlugin` поверх Android USB Host API:
+    enumerate/open (с системным диалогом разрешения)/read/write/feature/close,
+    события attach/detach; `claimInterface(force)` отцепляет kernel usbhid;
+  - Dart-адаптер `UsbHostAdapter` реализует тот же `Ut61eAdapter`, что и
+    Windows hidapi-адаптеры; цикл опроса общий (`DeviceLoop`) — протокол
+    и алгоритмы 1:1 (правила 1–2);
+  - мгновенный обрыв по `USB_DEVICE_DETACHED` + watchdog тишины 4 с;
+  - автозапуск при подключении кабеля (`USB_DEVICE_ATTACHED` + device_filter
+    для WCH 1A86:E429 и CP2110 10C4:EA80);
+  - журнал в каталоге документов приложения, экспорт через SAF;
+  - остановка опроса при уходе приложения в фон (lifecycle);
+  - адаптивная одноколоночная компоновка для телефона (<720 px);
+  - CI: android-job собирает `app-release.apk` для sideload.
+- Обрамление отчётов Android вынесено в чистые хелперы ядра
+  (`android_frames.dart`) с тестами: WCH — сырой 64-байтовый отчёт
+  `[len, ...cmd]` без ведущего 0x00 (hidapi на Windows снимает его сам);
+  CP2110 — SET_REPORT(Output) с reportId = длина команды.
+
+### 🔧 Изменено
+- Рефактор ядра: базовый `Ut61eAdapter` транспортно-независим; цикл опроса
+  выделен в `DeviceLoop` (Windows — изолят, Android — главный изолят,
+  канал асинхронен); общий интерфейс `DeviceController` для UI.
+- `HidDeviceInfo` вынесен в отдельный файл (используется обоими транспортами).
+
+### ⚠️ Требует полевой проверки на телефоне
+- Соответствие сырых HID-отчётов дескриптору CH9329 (ожидаемо: без report ID);
+- CP2110 на Android — экспериментально (обрамление input-отчётов);
+- питание адаптера от телефона (некоторым нужен powered OTG-хаб).
+
+### ✅ Проверено без устройства
+- Ядро: 45 тестов (42 прежних + 3 framing), `dart analyze` чисто.
+- Приложение: 11 тестов, `flutter analyze` без ошибок.
+
 ## [0.3.2] - 2026-12-29
 
 ### 🔧 Исправлено

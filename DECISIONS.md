@@ -108,6 +108,32 @@
 - **Темп приёма ~2.3–2.5 Hz** — фактическая каденция кода 1:1 (пауза 300 мс +
   ответ прибора); не считается дефектом, критерий README приведён к факту.
 
+## Android-порт probe (решения пользователя 2026-12-29)
+
+- **Android 11+ (minSdk 30)**, OTG-переходник есть.
+- **Android только для probe**; основной порт остаётся Windows-first.
+- **Распространение — sideload APK** (release подписывается debug-ключом
+  шаблона Flutter; для Play Store потребовалась бы отдельная подпись).
+
+### ADR-0003: Android-транспорт
+
+Выбран **Kotlin-плагин поверх Android USB Host API + MethodChannel/EventChannel**:
+- зрелого Flutter HID-host плагина нет; `usb-serial-for-android` не подходит
+  (CDC/FTDI, а адаптер — HID-мост); libusb через NDF+FFI дал бы тот же код
+  плюс JNI-прослойку;
+- `claimInterface(force: true)` отцепляет kernel `usbhid`;
+- чтение — interrupt IN (`bulkTransfer` с таймаутом), запись — interrupt OUT
+  либо control `SET_REPORT(Output)`; feature reports — `SET_REPORT(Feature)`;
+- разрешение USB — системный диалог внутри `open` (ожидание ≤30 с);
+- обрыв — `USB_DEVICE_DETACHED` мгновенно + watchdog тишины 4 с;
+- цикл опроса общий с Windows (`DeviceLoop`): на Android в главном изоляте
+  (канал асинхронен), на Windows в изоляте (FFI синхронен).
+
+Обрамление отчётов (проверяется на живом устройстве, правило 5):
+- WCH CH9329: сырой отчёт 64 байта `[len, ...cmd]` без ведущего 0x00
+  (hidapi на Windows снимает report ID сам); UART-нагрузка не меняется;
+- CP2110: `SET_REPORT(Output)` reportId = длина команды — экспериментально.
+
 ## Текущий шаг: probe-приложение
 
 До этапа 1 (дизайн-система Clean Lab + каркас) выполняется проверка на реальном

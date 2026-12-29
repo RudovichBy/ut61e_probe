@@ -10,6 +10,9 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 import '../core/tuning.dart';
+import 'hid_device_info.dart';
+
+export 'hid_device_info.dart';
 
 class HidException implements Exception {
   HidException(this.message);
@@ -37,33 +40,6 @@ final class HidDeviceInfoC extends Struct {
   @Int32()
   external int interfaceNumber;
   external Pointer<HidDeviceInfoC> next;
-}
-
-/// Плоское описание HID-устройства для UI/логов.
-class HidDeviceInfo {
-  HidDeviceInfo({
-    required this.path,
-    required this.vid,
-    required this.pid,
-    required this.product,
-    required this.manufacturer,
-    required this.usagePage,
-    required this.usage,
-    required this.interfaceNumber,
-  });
-  final String path;
-  final int vid, pid;
-  final String product, manufacturer;
-  final int usagePage, usage, interfaceNumber;
-
-  String get vidPidHex =>
-      '0x${vid.toRadixString(16).toUpperCase().padLeft(4, '0')}:'
-      '0x${pid.toRadixString(16).toUpperCase().padLeft(4, '0')}';
-
-  @override
-  String toString() =>
-      '$vidPidHex  $product  $manufacturer  '
-      'usage_page=$usagePage usage=$usage iface=$interfaceNumber  $path';
 }
 
 typedef _InitC = Int32 Function();

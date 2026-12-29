@@ -46,6 +46,40 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tool\build_windows.ps1
 
 Если установлен PowerShell 7, можно и `pwsh -File tool/build_windows.ps1`.
 
+## Запуск на Android 11+ (USB-OTG, probe v0.4.0)
+
+Android — только для probe (решение пользователя), распространение — sideload APK.
+
+Требования: Android 11+ (minSdk 30), телефон с USB Host, OTG-переходник.
+Адаптер питается от телефона — если не определяется, попробуйте powered OTG-хаб.
+
+```bash
+flutter pub get
+flutter build apk --release
+# APK: build/app/outputs/flutter-apk/app-release.apk
+adb install build/app/outputs/flutter-apk/app-release.apk
+```
+
+Без локального SDK: CI (`.github/workflows/build-windows.yml`, job `android`)
+собирает APK как артефакт `ut61e_probe_android_apk`.
+
+Особенности Android-версии:
+- транспорт — Kotlin-плагин поверх Android USB Host API (не hidapi);
+  протокол и алгоритмы те же 1:1 (общий `DeviceLoop`);
+- при первом подключении — системный диалог разрешения USB;
+- probe автозапускается при подключении кабеля (WCH/CP2110 в device_filter);
+- обрыв: мгновенно по `USB_DEVICE_DETACHED` (выдернут USB) и watchdog
+  тишины 4 с (кабель со стороны прибора / выключен прибор);
+- журнал — в каталоге документов приложения, экспорт через SAF («Экспорт лога»);
+- при уходе приложения в фон опрос останавливается; возврат — «Подключить»;
+- компоновка на телефоне одноколоночная (вкладки те же);
+- **CP2110 на Android — экспериментально**; WCH — основной подтверждённый кабель.
+
+Что проверить на телефоне (те же критерии, что ниже): подключение и имя
+`UT61E+`, чек-лист 18 режимов, команды (REL не при OL, PEAK в V/A), оба
+сценария обрыва, экспорт лога. Обрамление сырых HID-отчётов CH9329
+подтверждается этим прогоном (ожидаемо: отчёт 64 байта без report ID).
+
 Скрипты сами генерируют Windows-раннер (`flutter create --platforms=windows`),
 если его нет. Альтернатива без локального SDK: workflow
 `.github/workflows/build-windows.yml` собирает `ut61e_probe_win64.zip`
@@ -91,7 +125,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tool\build_windows.ps1
 
 ## Что уже проверено без прибора
 
-- `dart test` в `packages/ut61e_core` — **42 теста, все зелёные**: парсер
+- `dart test` в `packages/ut61e_core` — **45 тестов, все зелёные**: парсер
   (разрывы, мусор, сумма, ресинхрон, обрезка буфера), Measurement на эталонных
   пакетах промта (ACV/ACmV/DCV/DCmV, 10.017 MΩ → 10017000 Ω, OL → NaN, NCV,
   битовые маски, AC/DC по имени), коды команд и кадры адаптеров,

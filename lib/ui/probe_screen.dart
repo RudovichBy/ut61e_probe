@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:ut61e_core/ut61e_core.dart';
 
 import '../checklist.dart';
+import '../device/android_device_service.dart';
 import '../probe_logger.dart';
 import 'probe_app.dart';
 import 'strip_chart.dart';
@@ -21,8 +23,11 @@ class ProbeScreen extends StatefulWidget {
 }
 
 class _ProbeScreenState extends State<ProbeScreen>
-    with SingleTickerProviderStateMixin {
-  final _service = DeviceService();
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  // Android: USB Host-канал в главном изоляте; Windows: изолят + hidapi FFI.
+  // Интерфейс один (DeviceController), экран не знает о платформе.
+  final DeviceController _service =
+      Platform.isAndroid ? AndroidDeviceService() : DeviceService();
   final _logger = ProbeLogger();
 
   // Диагностика вынесена в отдельную вкладку (решение пользователя
@@ -59,6 +64,7 @@ class _ProbeScreenState extends State<ProbeScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _subs.add(_service.measurements.listen(_pending.add));
     _subs.add(_service.events.listen(_onEvent));
     _subs.add(_service.stats.listen((s) {
@@ -73,7 +79,20 @@ class _ProbeScreenState extends State<ProbeScreen>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Android: в фоне USB-опрос останавливаем (система может отнять
+    // устройство); возврат — вручную кнопкой «Подключить».
+    if (Platform.isAndroid &&
+        state == AppLifecycleState.paused &&
+        _conn == _Conn.connected) {
+      _logger.event('lifecycle_pause');
+      unawaited(_disconnect());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _batch?.cancel();
     _tabs.dispose();
     for (final s in _subs) {
@@ -91,7 +110,7 @@ class _ProbeScreenState extends State<ProbeScreen>
       _conn = _Conn.connecting;
       _failReason = '';
     });
-    _logger.start();
+    await _logger.start();
     _logger.event('connect_attempt');
     _tailLine('подключение…');
     await _service.connect();
@@ -392,13 +411,15 @@ class _ProbeScreenState extends State<ProbeScreen>
   @override
   Widget build(BuildContext context) {
     final detected = _modes.where((m) => m.detected).length;
+    // Телефон/узкое окно: одноколоночная прокручиваемая компоновка.
+    final narrow = MediaQuery.sizeOf(context).width < 720;
     return Scaffold(
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _header(),
+            _header(narrow),
             const SizedBox(height: 8),
             TabBar(
               controller: _tabs,
@@ -418,8 +439,8 @@ class _ProbeScreenState extends State<ProbeScreen>
               child: TabBarView(
                 controller: _tabs,
                 children: [
-                  _instrumentTab(),
-                  _diagnosticsTab(detected),
+                  _instrumentTab(narrow),
+                  _diagnosticsTab(detected, narrow),
                 ],
               ),
             ),
@@ -434,70 +455,125 @@ class _ProbeScreenState extends State<ProbeScreen>
     );
   }
 
+  Widget _chartCard() {
+    return LabCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const LabCaption('ПРИЁМ · baseValue · разрывы на OL'),
+          const SizedBox(height: 8),
+          Expanded(child: StripChart(values: _points)),
+        ],
+      ),
+    );
+  }
+
   /// Основная вкладка: крупное значение, график, сворачиваемый низ.
-  Widget _instrumentTab() {
+  /// На телефоне — прокручиваемая колонка с фиксированной высотой графика.
+  Widget _instrumentTab(bool narrow) {
+    if (narrow) {
+      return SingleChildScrollView(
+        child: Column(
+          children: [
+            _valueCard(),
+            const SizedBox(height: 12),
+            SizedBox(height: 240, child: _chartCard()),
+            const SizedBox(height: 12),
+            _bottomArea(true),
+          ],
+        ),
+      );
+    }
     return Column(
       children: [
         _valueCard(),
         const SizedBox(height: 12),
-        Expanded(
-          child: LabCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const LabCaption('ПРИЁМ · baseValue · разрывы на OL'),
-                const SizedBox(height: 8),
-                Expanded(child: StripChart(values: _points)),
-              ],
-            ),
-          ),
-        ),
+        Expanded(child: _chartCard()),
         const SizedBox(height: 12),
-        _bottomArea(),
+        _bottomArea(false),
       ],
     );
   }
 
   /// Вкладка диагностики: чек-лист режимов, проверка команд, экспорт лога.
-  Widget _diagnosticsTab(int detected) {
+  Widget _diagnosticsTab(int detected, bool narrow) {
+    final head = <Widget>[
+      const LabCaption('ПРОВЕРКА УСТРОЙСТВА'),
+      if (!narrow) const Spacer(),
+      const Text('Сырые HID', style: TextStyle(fontSize: 12, color: Lab.muted)),
+      Switch(
+        value: _rawOn,
+        onChanged: _conn == _Conn.connected ? _toggleRaw : null,
+      ),
+      const SizedBox(width: 8),
+      OutlinedButton.icon(
+        onPressed: _exportLog,
+        icon: const Icon(Icons.download, size: 16),
+        label: const Text('Экспорт лога'),
+      ),
+    ];
     return Column(
       children: [
-        Row(
-          children: [
-            const LabCaption('ПРОВЕРКА УСТРОЙСТВА'),
-            const Spacer(),
-            const Text('Сырые HID',
-                style: TextStyle(fontSize: 12, color: Lab.muted)),
-            Switch(
-              value: _rawOn,
-              onChanged: _conn == _Conn.connected ? _toggleRaw : null,
-            ),
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              onPressed: _exportLog,
-              icon: const Icon(Icons.download, size: 16),
-              label: const Text('Экспорт лога'),
-            ),
-          ],
-        ),
+        narrow
+            ? Wrap(spacing: 4, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: head)
+            : Row(children: head),
         const SizedBox(height: 12),
         Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: _checklistCard(detected)),
-              const SizedBox(width: 12),
-              Expanded(child: _commandsCard()),
-            ],
-          ),
+          child: narrow
+              ? SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      SizedBox(height: 340, child: _checklistCard(detected)),
+                      const SizedBox(height: 12),
+                      SizedBox(height: 400, child: _commandsCard()),
+                    ],
+                  ),
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: _checklistCard(detected)),
+                    const SizedBox(width: 12),
+                    Expanded(child: _commandsCard()),
+                  ],
+                ),
         ),
       ],
     );
   }
 
+  Widget _speedCard() => _metricCard('СКОРОСТЬ', [
+        ('Приём', '$_hz Hz'),
+        ('Интервал avg', _avgMs <= 0 ? '—' : '${_avgMs.toStringAsFixed(0)} мс'),
+        ('min / max', _intervals.isEmpty
+            ? '—'
+            : '${_intervals.reduce(math.min)} / ${_intervals.reduce(math.max)} мс'),
+        ('UI-батч', '$uiBatchPeriodMs мс'),
+      ]);
+
+  Widget _countersCard() => _metricCard('СЧЁТЧИКИ', [
+        ('Пакетов OK', '${_stats?.packetsOk ?? 0}'),
+        ('Ошибок суммы', '${_stats?.checksumErrors ?? 0}'),
+        ('Ресинхронизаций', '${_stats?.resyncDiscards ?? 0}'),
+        ('HID-чтений', '${_stats?.hidReads ?? 0}'),
+      ]);
+
+  Widget _sessionCard(int detected) => _metricCard('СЕССИЯ', [
+        ('Измерений', '$_total'),
+        ('Время', _elapsed),
+        ('Смен режима', '$_modeChanges'),
+        ('Режимов найдено', '$detected / ${_modes.length}'),
+      ]);
+
   /// Журнал + метрики внизу; область сворачивается, освобождая график.
-  Widget _bottomArea() {
+  /// На телефоне метрики переносятся карточками под журналом.
+  Widget _bottomArea(bool narrow) {
     final detected = _modes.where((m) => m.detected).length;
+    final metrics = <Widget>[
+      _speedCard(),
+      _countersCard(),
+      _sessionCard(detected),
+    ];
     return LabCard(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
       child: Column(
@@ -521,63 +597,65 @@ class _ProbeScreenState extends State<ProbeScreen>
           ),
           if (_bottomOpen) ...[
             const SizedBox(height: 6),
-            SizedBox(
-              height: 170,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+            if (narrow) ...[
+              SizedBox(height: 150, child: _logCard()),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
                 children: [
-                  Expanded(flex: 3, child: _logCard()),
-                  const SizedBox(width: 12),
-                  Expanded(child: _metricCard('СКОРОСТЬ', [
-                    ('Приём', '$_hz Hz'),
-                    ('Интервал avg',
-                        _avgMs <= 0 ? '—' : '${_avgMs.toStringAsFixed(0)} мс'),
-                    ('min / max', _intervals.isEmpty
-                        ? '—'
-                        : '${_intervals.reduce(math.min)} / ${_intervals.reduce(math.max)} мс'),
-                    ('UI-батч', '$uiBatchPeriodMs мс'),
-                  ])),
-                  const SizedBox(width: 12),
-                  Expanded(child: _metricCard('СЧЁТЧИКИ', [
-                    ('Пакетов OK', '${_stats?.packetsOk ?? 0}'),
-                    ('Ошибок суммы', '${_stats?.checksumErrors ?? 0}'),
-                    ('Ресинхронизаций', '${_stats?.resyncDiscards ?? 0}'),
-                    ('HID-чтений', '${_stats?.hidReads ?? 0}'),
-                  ])),
-                  const SizedBox(width: 12),
-                  Expanded(child: _metricCard('СЕССИЯ', [
-                    ('Измерений', '$_total'),
-                    ('Время', _elapsed),
-                    ('Смен режима', '$_modeChanges'),
-                    ('Режимов найдено', '$detected / ${_modes.length}'),
-                  ])),
+                  for (final m in metrics) SizedBox(width: 170, child: m),
                 ],
               ),
-            ),
+            ] else
+              SizedBox(
+                height: 170,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(flex: 3, child: _logCard()),
+                    const SizedBox(width: 12),
+                    Expanded(child: metrics[0]),
+                    const SizedBox(width: 12),
+                    Expanded(child: metrics[1]),
+                    const SizedBox(width: 12),
+                    Expanded(child: metrics[2]),
+                  ],
+                ),
+              ),
           ],
         ],
       ),
     );
   }
 
-  Widget _header() {
+  Widget _header(bool narrow) {
     final (label, color) = switch (_conn) {
       _Conn.disconnected => ('Отключено', Lab.muted),
       _Conn.connecting => ('Определение…', Lab.amber),
       _Conn.connected => ('Подключено ($_adapterName)', Lab.green),
     };
-    return Row(
-      children: [
-        const Text(
-          'UT61E+ Probe',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Lab.text),
-        ),
-        const SizedBox(width: 6),
-        const Text('диагностика v0.3.2', style: TextStyle(color: Lab.muted, fontSize: 12)),
-        const SizedBox(width: 14),
-        LabStatusChip(label: label, color: color),
-        if (_conn == _Conn.disconnected && _failReason.isNotEmpty) ...[
-          const SizedBox(width: 8),
+    final children = <Widget>[
+      const Text(
+        'UT61E+ Probe',
+        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Lab.text),
+      ),
+      const SizedBox(width: 6),
+      const Text('диагностика v0.4.0', style: TextStyle(color: Lab.muted, fontSize: 12)),
+      const SizedBox(width: 14),
+      LabStatusChip(label: label, color: color),
+      if (_conn == _Conn.disconnected && _failReason.isNotEmpty) ...[
+        const SizedBox(width: 8),
+        if (narrow)
+          SizedBox(
+            width: 180,
+            child: Text(
+              _failReason,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Lab.red, fontSize: 11),
+            ),
+          )
+        else
           Flexible(
             child: Text(
               _failReason,
@@ -585,26 +663,29 @@ class _ProbeScreenState extends State<ProbeScreen>
               style: const TextStyle(color: Lab.red, fontSize: 11),
             ),
           ),
-        ],
-        if (_deviceName != null) ...[
-          const SizedBox(width: 8),
-          LabStatusChip(label: _deviceName!, color: Lab.accent),
-        ],
-        const Spacer(),
-        if (_conn == _Conn.connected)
-          OutlinedButton.icon(
-            onPressed: _disconnect,
-            icon: const Icon(Icons.usb_off, size: 16),
-            label: const Text('Отключить'),
-          )
-        else
-          FilledButton.icon(
-            onPressed: _conn == _Conn.connecting ? null : _connect,
-            icon: const Icon(Icons.usb, size: 16),
-            label: const Text('Подключить'),
-          ),
       ],
-    );
+      if (_deviceName != null) ...[
+        const SizedBox(width: 8),
+        LabStatusChip(label: _deviceName!, color: Lab.accent),
+      ],
+      if (!narrow) const Spacer(),
+      if (_conn == _Conn.connected)
+        OutlinedButton.icon(
+          onPressed: _disconnect,
+          icon: const Icon(Icons.usb_off, size: 16),
+          label: const Text('Отключить'),
+        )
+      else
+        FilledButton.icon(
+          onPressed: _conn == _Conn.connecting ? null : _connect,
+          icon: const Icon(Icons.usb, size: 16),
+          label: const Text('Подключить'),
+        ),
+    ];
+    // На телефоне шапка переносится по строкам, иначе не помещается.
+    return narrow
+        ? Wrap(spacing: 4, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: children)
+        : Row(children: children);
   }
 
   /// Крупное текущее значение на всю ширину (решение пользователя
