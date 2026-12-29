@@ -1,6 +1,7 @@
 .dart_tool/
 build/
 dist/
+windows/
 windows/flutter/ephemeral/
 pubspec.lock
 *.iml

@@ -4,3 +4,4 @@ analyzer:
   exclude:
     - build/**
     - windows/flutter/ephemeral/**
+    - windows/**

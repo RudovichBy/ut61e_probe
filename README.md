@@ -29,13 +29,22 @@
 
 Нужен Flutter SDK (stable) с поддержкой Windows desktop.
 
-```powershell
-# отладочный запуск (окно сразу):
-pwsh -File tool/run_debug.ps1
+```bat
+:: отладочный запуск (окно сразу) — без pwsh, встроенным PowerShell:
+tool\run_debug.bat
 
-# release-сборка + zip в dist\:
-pwsh -File tool/build_windows.ps1
+:: release-сборка + zip в dist\:
+tool\build_windows.bat
 ```
+
+Эквивалентные команды вручную (Windows PowerShell 5.1, `pwsh` не нужен):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tool\run_debug.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tool\build_windows.ps1
+```
+
+Если установлен PowerShell 7, можно и `pwsh -File tool/build_windows.ps1`.
 
 Скрипты сами генерируют Windows-раннер (`flutter create --platforms=windows`),
 если его нет. Альтернатива без локального SDK: workflow

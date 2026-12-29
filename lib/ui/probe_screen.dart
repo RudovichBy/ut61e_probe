@@ -573,7 +573,7 @@ class _ProbeScreenState extends State<ProbeScreen>
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Lab.text),
         ),
         const SizedBox(width: 6),
-        const Text('диагностика v0.3.0', style: TextStyle(color: Lab.muted, fontSize: 12)),
+        const Text('диагностика v0.3.2', style: TextStyle(color: Lab.muted, fontSize: 12)),
         const SizedBox(width: 14),
         LabStatusChip(label: label, color: color),
         if (_conn == _Conn.disconnected && _failReason.isNotEmpty) ...[
